@@ -55,6 +55,7 @@ Claude / ChatGPT ──MCP──▶ tankoup-mcp (Cloud Run) ──HTTPS──▶
 - Python with the official [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) (v2), served over Streamable HTTP in stateless mode with JSON responses, so any instance can answer any request.
 - The server owns no data. Every price comes from the same API that serves the TankoUp apps and website; it never touches the database or the government feed.
 - Place names resolve offline against a gazetteer of every Spanish municipality with a fuel station (`src/tankoup_mcp/data/places.json`, built from the API by `scripts/build_places.py`). No geocoding service, no third party.
+- It only answers. The tool list changes with a deploy and never in between, so there is nothing to notify: `subscriptions/listen` is not served and `GET /mcp` gets a 405.
 - Answers are cached in memory for 10 minutes.
 - Limits: 120 requests a minute per client IP and 600 a minute per instance, at most one instance, and 100 route searches a day.
 - Runs on Google Cloud Run in `europe-west1` (Belgium), scaling to zero when idle.

@@ -1,5 +1,6 @@
 """The HTTP surface Cloud Run serves: MCP over Streamable HTTP, limits and plain routes."""
 
+import anyio
 import httpx
 import pytest
 
@@ -13,6 +14,18 @@ INIT = {
     "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}},
 }
 HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+
+
+def modern(method: str, **params) -> dict:
+    """The arguments of a 2026-07-28 request, which carries its own envelope instead of a handshake."""
+    return {
+        "headers": HEADERS | {"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method},
+        "json": {"jsonrpc": "2.0", "id": 1, "method": method, "params": params | {"_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }}},
+    }
 
 
 @pytest.fixture
@@ -41,6 +54,28 @@ async def test_a_legacy_client_initializes_and_calls_a_tool_without_a_session(ht
     result = call.json()["result"]
     assert result["isError"] is False
     assert result["structuredContent"]["stations"][0]["id"] == "ES-9231"
+
+
+async def test_a_modern_client_is_told_there_is_nothing_to_listen_to(http):
+    discover = await http.post("/mcp", **modern("server/discover"))
+    assert discover.status_code == 200
+    assert discover.json()["result"]["capabilities"]["tools"] == {"listChanged": False}
+
+    # Served, this is a stream that stays open until the client leaves.
+    with anyio.fail_after(5):
+        listen = await http.post("/mcp", **modern("subscriptions/listen", notifications={"toolsListChanged": True}))
+    assert listen.json()["error"]["code"] == -32601
+
+    tools = await http.post("/mcp", **modern("tools/list"))
+    assert len(tools.json()["result"]["tools"]) == 4
+
+
+async def test_get_mcp_is_refused_instead_of_opening_a_stream(http):
+    with anyio.fail_after(5):
+        response = await http.get("/mcp", headers={"Accept": "text/event-stream", "Origin": "https://inspector.example"})
+    assert response.status_code == 405
+    assert response.headers["allow"] == "POST"
+    assert response.headers["access-control-allow-origin"] == "*"
 
 
 async def test_any_host_is_accepted_behind_cloud_run(http):

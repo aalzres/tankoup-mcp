@@ -79,6 +79,9 @@ mcp = MCPServer(
     ],
     version=version("tankoup-mcp"),
     middleware=[log_calls],
+    # No change notifications: the tool list only changes with a deploy. Served, `subscriptions/listen`
+    # is a request every client holds open and reopens forever, with nothing ever sent on it.
+    subscriptions=False,
 )
 
 

@@ -11,6 +11,7 @@ from collections import defaultdict
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
+from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from mcp.server.transport_security import TransportSecuritySettings
@@ -46,6 +47,18 @@ async def openai_apps_challenge(request: Request) -> Response:
     if not settings.openai_apps_challenge:
         return PlainTextResponse("Not found", status_code=404)
     return PlainTextResponse(settings.openai_apps_challenge)
+
+
+async def no_server_stream(request: Request) -> Response:
+    """GET /mcp opens a server-to-client stream. This server never sends anything on its own, and
+    405 is how the protocol says so; the SDK would hold the request open instead."""
+    return JSONResponse(
+        {"jsonrpc": "2.0", "id": None, "error": {
+            "code": -32000, "message": "Method not allowed. Send MCP requests to this URL with POST.",
+        }},
+        status_code=405,
+        headers={"Allow": "POST"},
+    )
 
 
 def client_ip(scope: Scope) -> str:
@@ -116,8 +129,10 @@ def create_app() -> ASGIApp:
     # Stateless and plain JSON: every request stands alone, so any instance can
     # answer it and nothing is held between calls. These tools never ask the
     # client anything mid-call, so they lose nothing by it.
-    app: ASGIApp = mcp.streamable_http_app(stateless_http=True, json_response=True, transport_security=security)
-    app = RateLimit(app, per_ip=settings.rate_limit_per_ip, global_=settings.rate_limit_global)
+    server = mcp.streamable_http_app(stateless_http=True, json_response=True, transport_security=security)
+    # Ahead of the SDK's own /mcp route, which takes every method.
+    server.router.routes.insert(0, Route("/mcp", no_server_stream, methods=["GET"]))
+    app: ASGIApp = RateLimit(server, per_ip=settings.rate_limit_per_ip, global_=settings.rate_limit_global)
     # Public, read-only data and no cookies: any web page may call it.
     return CORSMiddleware(
         app,
