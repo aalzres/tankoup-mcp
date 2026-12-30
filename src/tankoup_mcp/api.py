@@ -54,13 +54,14 @@ class TankoUpApi:
         )
         self._cache = _TTLCache(settings.cache_ttl_s, settings.cache_max_entries)
 
-    async def _request(self, method: str, path: str, *, params: dict | None = None, json: dict | None = None) -> Any:
-        key = f"{method} {path} {sorted((params or {}).items())} {sorted((json or {}).items())}"
+    async def _request(self, path: str, body: dict | None = None) -> Any:
+        """With a body it is a POST. A position always goes there: whoever carries a request logs its URL, never its body."""
+        key = f"{path} {sorted((body or {}).items())}"
         cached = self._cache.get(key)
         if cached is not None:
             return cached
         try:
-            resp = await self._client.request(method, path, params=params, json=json)
+            resp = await self._client.request("POST" if body else "GET", path, json=body)
         except httpx.HTTPError as exc:
             raise ApiError(503, "unavailable", "The TankoUp API did not answer. Try again in a minute.") from exc
         if resp.status_code >= 400:
@@ -70,10 +71,8 @@ class TankoUpApi:
         return data
 
     async def cheapest_area(self, lat: float, lng: float, fuel: str, radius_km: float, open_now: bool) -> dict:
-        params = {"lat": round(lat, 4), "lng": round(lng, 4), "fuel": fuel, "radius_km": radius_km}
-        if open_now:
-            params["open_now"] = "true"
-        return await self._request("GET", "/v1/cheapest/area", params=params)
+        body = {"lat": round(lat, 4), "lng": round(lng, 4), "fuel": fuel, "radius_km": radius_km, "open_now": open_now}
+        return await self._request("/v1/cheapest/area", body)
 
     async def cheapest_route(self, origin: tuple[float, float], destination: tuple[float, float], fuel: str, open_now: bool) -> dict:
         body = {
@@ -82,14 +81,14 @@ class TankoUpApi:
             "fuel": fuel,
             "open_now": open_now,
         }
-        return await self._request("POST", "/v1/cheapest/route", json=body)
+        return await self._request("/v1/cheapest/route", body)
 
     async def province(self, slug: str) -> dict:
-        return await self._request("GET", f"/v1/provinces/{slug}")
+        return await self._request(f"/v1/provinces/{slug}")
 
     async def station(self, station_id: str, lat: float | None = None, lng: float | None = None) -> dict:
-        params = {"lat": round(lat, 4), "lng": round(lng, 4)} if lat is not None and lng is not None else None
-        return await self._request("GET", f"/v1/stations/{station_id}", params=params)
+        body = {"lat": round(lat, 4), "lng": round(lng, 4)} if lat is not None and lng is not None else None
+        return await self._request(f"/v1/stations/{station_id}", body)
 
     async def aclose(self) -> None:
         await self._client.aclose()

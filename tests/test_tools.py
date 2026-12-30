@@ -38,15 +38,15 @@ async def test_lists_four_read_only_tools_with_titles(client: Client):
 
 
 async def test_nearby_resolves_a_town_and_returns_the_best_stations(client: Client, upstream):
-    area = upstream.get("/v1/cheapest/area").respond(json=fixture("area"))
+    area = upstream.post("/v1/cheapest/area").respond(json=fixture("area"))
 
     result = await client.call_tool("find_cheapest_fuel_nearby", {"fuel": "diesel", "place": "Lucena, Córdoba", "limit": 3})
 
     assert not result.is_error
     request = area.calls.last.request
     assert request.headers["X-API-Key"] == "test-key"
-    assert request.url.params["lat"] == "37.415" and request.url.params["lng"] == "-4.499"
-    assert request.url.params["fuel"] == "diesel" and request.url.params["radius_km"] == "10"
+    assert not request.url.query  # whoever carries a request logs its URL
+    assert json.loads(request.content) == {"lat": 37.415, "lng": -4.499, "fuel": "diesel", "radius_km": 10, "open_now": False}
 
     out = result.structured_content
     assert out["place"] == "Lucena (Córdoba)"
@@ -64,7 +64,7 @@ async def test_nearby_resolves_a_town_and_returns_the_best_stations(client: Clie
 
 
 async def test_results_link_to_the_app_and_tag_links_into_tankoup(client: Client, upstream):
-    upstream.get("/v1/cheapest/area").respond(json=fixture("area"))
+    upstream.post("/v1/cheapest/area").respond(json=fixture("area"))
 
     result = await client.call_tool("find_cheapest_fuel_nearby", {"fuel": "diesel", "place": "Lucena, Córdoba"})
 
@@ -80,7 +80,7 @@ async def test_results_link_to_the_app_and_tag_links_into_tankoup(client: Client
 
 
 async def test_nearby_takes_coordinates_and_open_now(client: Client, upstream):
-    area = upstream.get("/v1/cheapest/area").respond(json=fixture("area"))
+    area = upstream.post("/v1/cheapest/area").respond(json=fixture("area"))
 
     result = await client.call_tool(
         "find_cheapest_fuel_nearby",
@@ -88,13 +88,13 @@ async def test_nearby_takes_coordinates_and_open_now(client: Client, upstream):
     )
 
     assert not result.is_error
-    params = area.calls.last.request.url.params
-    assert (params["lat"], params["lng"], params["fuel"], params["open_now"]) == ("40.4168", "-3.7038", "sp95", "true")
+    body = json.loads(area.calls.last.request.content)
+    assert (body["lat"], body["lng"], body["fuel"], body["open_now"]) == (40.4168, -3.7038, "sp95", True)
     assert result.structured_content["place"] == "40.4168, -3.7038"
 
 
 async def test_nearby_answers_a_repeated_search_from_cache(client: Client, upstream):
-    area = upstream.get("/v1/cheapest/area").respond(json=fixture("area"))
+    area = upstream.post("/v1/cheapest/area").respond(json=fixture("area"))
 
     for _ in range(3):
         await client.call_tool("find_cheapest_fuel_nearby", {"fuel": "diesel", "place": "Lucena"})
@@ -127,7 +127,7 @@ async def test_nearby_needs_a_place_or_both_coordinates(client: Client):
 
 
 async def test_nearby_rejects_an_unknown_fuel_before_calling_the_api(client: Client, upstream):
-    area = upstream.get("/v1/cheapest/area").respond(json=fixture("area"))
+    area = upstream.post("/v1/cheapest/area").respond(json=fixture("area"))
 
     result = await client.call_tool("find_cheapest_fuel_nearby", {"fuel": "hydrogen", "place": "Madrid"})
 
@@ -136,7 +136,7 @@ async def test_nearby_rejects_an_unknown_fuel_before_calling_the_api(client: Cli
 
 
 async def test_nearby_suggests_a_wider_radius_when_nothing_is_in_range(client: Client, upstream):
-    upstream.get("/v1/cheapest/area").mock(return_value=not_found("no_stations_in_range"))
+    upstream.post("/v1/cheapest/area").mock(return_value=not_found("no_stations_in_range"))
 
     result = await client.call_tool("find_cheapest_fuel_nearby", {"fuel": "lpg", "place": "Soria", "radius_km": 5})
 
@@ -145,7 +145,7 @@ async def test_nearby_suggests_a_wider_radius_when_nothing_is_in_range(client: C
 
 
 async def test_nearby_says_when_a_point_is_outside_spain(client: Client, upstream):
-    upstream.get("/v1/cheapest/area").mock(return_value=not_found("country_not_supported"))
+    upstream.post("/v1/cheapest/area").mock(return_value=not_found("country_not_supported"))
 
     result = await client.call_tool("find_cheapest_fuel_nearby", {"fuel": "diesel", "lat": 48.85, "lng": 2.35})
 
@@ -153,7 +153,7 @@ async def test_nearby_says_when_a_point_is_outside_spain(client: Client, upstrea
 
 
 async def test_nearby_reports_an_api_outage_without_internals(client: Client, upstream):
-    upstream.get("/v1/cheapest/area").mock(side_effect=httpx.ConnectError("boom"))
+    upstream.post("/v1/cheapest/area").mock(side_effect=httpx.ConnectError("boom"))
 
     result = await client.call_tool("find_cheapest_fuel_nearby", {"fuel": "diesel", "place": "Madrid"})
 
@@ -264,12 +264,13 @@ async def test_province_rejects_a_name_that_is_not_one(client: Client):
 
 async def test_station_details_with_hours_prices_and_distance(client: Client, upstream):
     data = fixture("station") | {"distance_km": 12.345}
-    station = upstream.get("/v1/stations/ES-6493").respond(json=data)
+    station = upstream.post("/v1/stations/ES-6493").respond(json=data)
 
     result = await client.call_tool("get_station_details", {"station_id": "es-6493", "lat": 37.4, "lng": -4.4})
 
     assert not result.is_error
-    assert station.calls.last.request.url.params["lat"] == "37.4"
+    request = station.calls.last.request
+    assert not request.url.query and json.loads(request.content) == {"lat": 37.4, "lng": -4.4}
     out = result.structured_content
     assert out["id"] == "ES-6493"
     assert out["opening_hours"] == "Mon–Sun 06:00–22:00"
