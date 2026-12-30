@@ -39,7 +39,7 @@ async def http(upstream):
 
 
 async def test_a_legacy_client_initializes_and_calls_a_tool_without_a_session(http, upstream):
-    upstream.get("/v1/cheapest/area").respond(json=fixture("area"))
+    upstream.post("/v1/cheapest/area").respond(json=fixture("area"))
 
     init = await http.post("/mcp", json=INIT, headers=HEADERS)
     assert init.status_code == 200
